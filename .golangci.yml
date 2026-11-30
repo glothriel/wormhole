@@ -1,49 +1,62 @@
-linters-settings:
-  dupl:
-    threshold: 95
-  funlen:
-    lines: 65
-    statements: 40
-  gocognit:
-    min-complexity: 25
-  goconst:
-    min-occurrences: 4
-  lll:
-    line-length: 120
-
-  depguard:
-    rules:
-      Main:
-        list-mode: lax
-        files:
-        - $all
-        - "!$test"
-        deny:
-          - pkg: reflect
-            desc: Please don't use reflect package
-
+version: "2"
 linters:
-  disable-all: true
+  default: none
   enable:
+    - depguard
+    - dogsled
+    - dupl
+    - funlen
+    - gocognit
+    - goconst
+    - gocyclo
+    - godox
+    - gosec
+    - govet
+    - lll
     - revive
     - staticcheck
-    - gosec
-    - dogsled
-    - godox
-    - megacheck
-    - govet
-    - gocyclo
-    - lll
-    - funlen
-    - gofmt
-    - gocognit
-    - dupl
-    - depguard
-    - whitespace
-    - goconst
     - unconvert
-
+    - unused
+    - whitespace
+  settings:
+    depguard:
+      rules:
+        Main:
+          list-mode: lax
+          files:
+            - $all
+            - '!$test'
+          deny:
+            - pkg: reflect
+              desc: Please don't use reflect package
+    dupl:
+      threshold: 95
+    funlen:
+      lines: 65
+      statements: 40
+    gocognit:
+      min-complexity: 25
+    goconst:
+      min-occurrences: 4
+    lll:
+      line-length: 120
+    staticcheck:
+      checks: ["all", "-ST1005"]
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0
-  exclude-use-default: false
+formatters:
+  enable:
+    - gofmt
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
