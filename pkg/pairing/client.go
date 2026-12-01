@@ -83,6 +83,12 @@ func (c *keyCachingPairingClient) Pair() (Response, error) {
 	}
 	childResponse, pairErr := c.client.Pair()
 	if pairErr != nil {
+		if getErr == nil {
+			logrus.Warnf(
+				"Pairing with the server failed: %v; keeping the cached pairing, the tunnel will be retried",
+				pairErr,
+			)
+		}
 		return Response{}, pairErr
 	}
 	setErr := c.storage.Set(childResponse)

@@ -30,6 +30,8 @@ Peering is the process of establishing a connection between two clusters. The pe
     * The response is similar, but contains also the server's public key, assigned IP for the client, and the server's internal (VPN) IP address.
 * The client updates its Wireguard configuration with the server's public key and the assigned IP, and starts the Wireguard tunnel. The tunnel is now established and the client can communicate with the server.
 
+The PSK only gates pairing. A client that already paired caches the server's response (`--pairing-client-cache-db`, `keycache.db` in the chart) and on restart first tries the server over its existing WireGuard tunnel; it sends a PSK pairing request only when the tunnel does not answer. A failed PSK pairing, for example with a rejected PSK, never removes the cached pairing: the client logs a warning and tries the tunnel again. Rotating the PSK (`peering.psk`, `INVITE_TOKEN`) therefore affects only new pairings: an already-paired client keeps working with the old PSK as long as both the server's storage (`peers.db`, `keys.db`) and the client's storage (`keys.db`, `keycache.db`) are kept. A client whose storage, or whose server's storage, is lost has to pair again with the new PSK.
+
 ### Syncing
 
 Syncing is a process of exchanging information about exposed applications on both client and server. The syncing is performed over the Wireguard tunnel, so it's secure. The syncing goes as follows:
