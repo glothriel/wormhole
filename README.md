@@ -80,12 +80,6 @@ kubectl create namespace wormhole
 helm install -n wormhole wh kubernetes/helm --set client.enabled=true --set client.serverDsn="http://<server.wg.publicHost>:8080" --set client.name=client-one
 ```
 
-### Persistent storage
-
-The chart creates a PersistentVolumeClaim for each wormhole deployment. It holds only the state that must survive a pod restart: the WireGuard keys and configuration (`/etc/wireguard`) and the bolt databases under `/storage` (peers, peer metadata, keys, client pairing cache).
-
-The nginx configuration of the exposed services (`/etc/nginx/conf.d`) is not persisted: the chart keeps it on an `emptyDir` volume shared by the nginx and wormhole containers (`--nginx-confd-path=/nginx-confd`), and wormhole regenerates it on every start. A recreated pod with a new IP therefore never loads nginx configuration that listens on the old pod IP. Existing PVCs may still contain an `nginx/` directory from older chart versions; it is no longer used and can be ignored.
-
 ### Expose a service
 
 Now you can expose a service from one infrastructure to another. Services exposed from the server will be available on all the clients. Services exposed from the client will be available only on the server.
