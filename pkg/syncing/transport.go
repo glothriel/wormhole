@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -72,14 +73,27 @@ type httpClientTransport struct {
 	client    *http.Client
 }
 
+// maxErrorBodyLength limits how much of a non-2xx response body is quoted in the returned error
+const maxErrorBodyLength = 1024
+
 func (t *httpClientTransport) Sync(req []byte) ([]byte, error) {
 	resp, err := t.client.Post(t.serverURL+"/sync", "application/octet-stream", bytes.NewReader(req))
 	if err != nil {
 		return nil, err
 	}
-	respBody := make([]byte, resp.ContentLength)
-	_, readErr := resp.Body.Read(respBody)
-	if readErr != nil && readErr != io.EOF {
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			logrus.Debugf("failed to close sync response body: %v", closeErr)
+		}
+	}()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyLength))
+		return nil, fmt.Errorf(
+			"sync server responded with status %d: %s", resp.StatusCode, strings.TrimSpace(string(errBody)),
+		)
+	}
+	respBody, readErr := io.ReadAll(resp.Body)
+	if readErr != nil {
 		return nil, readErr
 	}
 	return respBody, nil

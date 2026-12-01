@@ -191,6 +191,16 @@ A client with wiped storage generates a new key, and the server rejects it with 
 kubectl exec -n wormhole deploy/wormhole-server -c wormhole -- /bin/app peers delete <name>
 ```
 
+### Remove inactive peers
+
+The server removes peers (clients) that have been inactive for longer than a TTL. A peer is active when it syncs or pairs successfully; clients sync every few seconds, so a running client never reaches the TTL. Last-seen times are kept in memory only: after a server restart every stored peer counts as seen at the moment the server started, so a restart never removes anyone at once.
+
+The TTL is set with the server flag `--peer-ttl` (a Go duration such as `24h` or `90m`, default `24h`) or the helm chart value `server.peerTTL` (default `24h`). `0` disables the removal, and a negative value makes the server exit at startup with an error. The server checks for inactive peers every minute, or every tenth of the TTL if that is shorter, and logs each removal at info level.
+
+Removing a peer, either by the TTL or by `DELETE /api/peers/v1/{name}`, deletes it from the server's peer storage and WireGuard config, removes all the apps it exposed and deletes its metadata.
+
+A removed client that is still running recovers by itself: its syncs fail, and after a few failed syncs in a row the client exits. When Kubernetes restarts it, it pairs with the server again using the invite token and exposes its apps again.
+
 ## CLI
 
 Besides `server` and `client`, the `wormhole` binary (`/bin/app` in the image) has commands for operating a running server.
@@ -279,7 +289,7 @@ No body or query parameters are required.
 
 ### DELETE /api/peers/v1/{name}
 
-This endpoint is only available on the server. It allows removing a peer from the server. The peer will be disconnected and all the apps exposed by the peer will be removed. **This endpoint requires basicAuth to be configured**, see helm values. The [`wormhole peers delete`](#wormhole-peers-delete-name) command calls it.
+This endpoint is only available on the server. It allows removing a peer from the server. The peer will be disconnected, all the apps exposed by the peer will be removed and its metadata will be deleted. This is the same removal the server does for inactive peers, see [Remove inactive peers](#remove-inactive-peers). **This endpoint requires basicAuth to be configured**, see helm values. The [`wormhole peers delete`](#wormhole-peers-delete-name) command calls it.
 
 #### Request
 
