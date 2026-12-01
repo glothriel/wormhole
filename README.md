@@ -185,22 +185,11 @@ Permission to communicate is granted per application, not per peer. Having permi
 
 ### Re-pairing a client that lost its storage
 
-The server remembers every peer by its name and WireGuard public key. A client whose storage was wiped (for example a deleted PVC) generates a new key pair, and the server rejects its pairing with `409 Conflict`, because it already has a peer with this name and a different public key. The client keeps retrying and logs the cause. To let it pair again, remove the stale peer from the server:
+A client with wiped storage generates a new key, and the server rejects it with `409 Conflict`. Delete the stale peer on the server (needs `server.basicAuth.username`/`password` set in the Helm values); the client then pairs on its next retry:
 
-1. Set `server.basicAuth.username` and `server.basicAuth.password` in the server's Helm values, if not set yet. The chart defaults are empty, and without them the `DELETE /api/peers/v1/{name}` endpoint refuses to work (500, `Basic authentication is required but not enabled`):
-
-   ```
-   helm upgrade -n wormhole wh oci://ghcr.io/glothriel/wormhole/wormhole --version $LATEST_VERSION --reuse-values \
-     --set server.basicAuth.username=admin --set server.basicAuth.password=<a strong password>
-   ```
-
-2. Delete the peer from inside the server pod. The `wormhole` container gets the basic auth credentials from the chart's Secret and the API listens on `localhost:8082`, so no other flags are needed:
-
-   ```
-   kubectl exec -n wormhole deploy/wormhole-server -c wormhole -- /bin/app peers delete <name>
-   ```
-
-3. The client pairs by itself on its next retry (`--hello-retry-interval`); no client restart is needed.
+```
+kubectl exec -n wormhole deploy/wormhole-server -c wormhole -- /bin/app peers delete <name>
+```
 
 ## CLI
 
