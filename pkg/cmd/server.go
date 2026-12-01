@@ -47,6 +47,12 @@ var (
 		Name:  "int-server-listen-port",
 		Value: 8081,
 	}
+
+	peerTTLFlag *cli.DurationFlag = &cli.DurationFlag{
+		Name:  "peer-ttl",
+		Usage: "Remove peers inactive (no successful sync or pairing) for longer than this duration, 0 disables",
+		Value: 24 * time.Hour,
+	}
 )
 
 var serverCommand *cli.Command = &cli.Command{
@@ -72,8 +78,13 @@ var serverCommand *cli.Command = &cli.Command{
 		wgSubnetFlag,
 		wgPortFlag,
 		keyStorageDBFlag,
+		peerTTLFlag,
 	},
 	Action: func(c *cli.Context) error {
+		peerTTL, ttlErr := getPeerTTL(c)
+		if ttlErr != nil {
+			return ttlErr
+		}
 		startPrometheusServer(c)
 
 		privateKey, publicKey, keyErr := wg.GetOrGenerateKeyPair(getKeyStorage(c))
@@ -151,6 +162,7 @@ var serverCommand *cli.Command = &cli.Command{
 		)
 
 		metadataStorage := getPeerMetadataStorage(c)
+		activity := pairing.NewActivityTracker(time.Now)
 
 		ss := syncing.NewServer(
 			c.String(peerNameFlag.Name),
@@ -160,6 +172,7 @@ var serverCommand *cli.Command = &cli.Command{
 			syncTransport,
 			peerStorage,
 			metadataStorage,
+			activity,
 		)
 		watcher := wg.NewWatcher(c.String(wireguardConfigFilePathFlag.Name))
 		updateErr := watcher.Update(*wgConfig)
@@ -192,12 +205,17 @@ var serverCommand *cli.Command = &cli.Command{
 			)),
 			peerStorage,
 			[]pairing.MetadataEnricher{syncTransport},
+			activity,
 		)
+		remover := api.NewPeerRemover(ps, ss, activity)
+		if peerTTL > 0 {
+			go pairing.NewPeerExpirer(peerStorage, activity, remover, peerTTL).Run(make(chan struct{}))
+		}
 		go ss.Start()
 		go func() {
 			err := api.NewAdminAPI([]api.Controller{
 				api.NewAppsController(appsExposedFromRemote),
-				api.NewPeersController(peerStorage, wgConfig, watcher, metadataStorage),
+				api.NewPeersController(peerStorage, metadataStorage, remover),
 			}, configureAPIServer(c)).Run(":8082")
 			if err != nil {
 				logrus.Fatalf("Failed to start admin API: %v", err)
@@ -207,4 +225,12 @@ var serverCommand *cli.Command = &cli.Command{
 		ps.Start()
 		return nil
 	},
+}
+
+func getPeerTTL(c *cli.Context) (time.Duration, error) {
+	ttl := c.Duration(peerTTLFlag.Name)
+	if ttl < 0 {
+		return 0, fmt.Errorf("--%s must not be negative, got %s", peerTTLFlag.Name, ttl)
+	}
+	return ttl, nil
 }

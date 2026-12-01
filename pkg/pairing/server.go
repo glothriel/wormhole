@@ -1,11 +1,18 @@
 package pairing
 
 import (
+	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/glothriel/wormhole/pkg/wg"
 	"github.com/sirupsen/logrus"
 )
+
+// ActivityRecorder records that a peer was seen
+type ActivityRecorder interface {
+	Touch(name string)
+}
 
 // Server is a server that can pair with multiple clients
 type Server struct {
@@ -20,96 +27,125 @@ type Server struct {
 	ips        IPPool
 	storage    PeerStorage
 	enrichers  []MetadataEnricher
+	activity   ActivityRecorder
+
+	// mtx serializes handling of pairing requests and peer deletions
+	mtx sync.Mutex
 }
 
 // Start starts the pairing server
-func (s *Server) Start() { // nolint: funlen, gocognit
+func (s *Server) Start() {
 	for incomingRequest := range s.transport.Requests() {
-		request, requestErr := s.marshaler.DecodeRequest(incomingRequest.Request)
-		if requestErr != nil {
-			incomingRequest.Err <- NewClientError(requestErr)
+		response, err := s.handle(incomingRequest.Request)
+		if err != nil {
+			incomingRequest.Err <- err
 			continue
 		}
-
-		var ip string
-		var publicKey string
-		existingPeer, peerErr := s.storage.GetByName(request.Name)
-		if peerErr != nil {
-			if peerErr != ErrPeerDoesNotExist {
-				incomingRequest.Err <- NewServerError(peerErr)
-				continue
-			}
-			// Peer is not in the Database
-			var ipErr error
-			ip, ipErr = s.ips.Next()
-			if ipErr != nil {
-				incomingRequest.Err <- NewServerError(ipErr)
-				continue
-			}
-			publicKey = request.Wireguard.PublicKey
-
-			// Store peer info
-			storeErr := s.storage.Store(PeerInfo{
-				Name:      request.Name,
-				IP:        ip,
-				PublicKey: publicKey,
-			})
-
-			if storeErr != nil {
-				incomingRequest.Err <- NewServerError(storeErr)
-				continue
-			}
-		} else {
-			if existingPeer.PublicKey != request.Wireguard.PublicKey {
-				mismatchErr := PeerKeyMismatchError{PeerName: request.Name}
-				logrus.Errorf("Rejected pairing request: %v", mismatchErr)
-				incomingRequest.Err <- mismatchErr
-				continue
-			}
-			// Peer is in the Database
-			ip = existingPeer.IP
-			publicKey = existingPeer.PublicKey
-		}
-
-		// Update local wireguard config
-		s.wgConfig.Upsert(wg.Peer{
-			Name:       request.Name,
-			PublicKey:  publicKey,
-			AllowedIPs: fmt.Sprintf("%s/32,%s/32", ip, s.wgConfig.Address),
-		})
-		wgUpdateErr := s.wgReloader.Update(*s.wgConfig)
-		if wgUpdateErr != nil {
-			incomingRequest.Err <- NewServerError(wgUpdateErr)
-			continue
-		}
-
-		// Enrich metadata
-		metadata := map[string]string{}
-		for _, enricher := range s.enrichers {
-			for k, v := range enricher.Metadata() {
-				metadata[k] = v
-			}
-		}
-
-		// Respond to the client
-		response := Response{
-			Name:             s.serverName,
-			AssignedIP:       ip,
-			InternalServerIP: s.wgConfig.Address,
-			Wireguard: ResponseWireguardConfig{
-				PublicKey: s.keyPair.PublicKey,
-				Endpoint:  s.publicWgHostPort,
-			},
-			Metadata: metadata,
-		}
-		encoded, encodeErr := s.marshaler.EncodeResponse(response)
-		if encodeErr != nil {
-			incomingRequest.Err <- NewServerError(encodeErr)
-			continue
-		}
-		logrus.Infof("Pairing request from %s, assigned IP %s", request.Name, response.AssignedIP)
-		incomingRequest.Response <- encoded
+		incomingRequest.Response <- response
 	}
+}
+
+// handle processes a single pairing request and returns the encoded response or
+// a ClientError/ServerError
+func (s *Server) handle(rawRequest []byte) ([]byte, error) {
+	s.mtx.Lock()
+	defer s.mtx.Unlock()
+
+	request, requestErr := s.marshaler.DecodeRequest(rawRequest)
+	if requestErr != nil {
+		return nil, NewClientError(requestErr)
+	}
+
+	peer, peerErr := s.resolvePeer(request)
+	if peerErr != nil {
+		return nil, peerErr
+	}
+
+	// Update local wireguard config
+	s.wgConfig.Upsert(wg.Peer{
+		Name:       request.Name,
+		PublicKey:  peer.PublicKey,
+		AllowedIPs: fmt.Sprintf("%s/32,%s/32", peer.IP, s.wgConfig.Address),
+	})
+	if wgUpdateErr := s.wgReloader.Update(*s.wgConfig); wgUpdateErr != nil {
+		return nil, NewServerError(wgUpdateErr)
+	}
+
+	// Enrich metadata
+	metadata := map[string]string{}
+	for _, enricher := range s.enrichers {
+		for k, v := range enricher.Metadata() {
+			metadata[k] = v
+		}
+	}
+
+	// Respond to the client
+	response := Response{
+		Name:             s.serverName,
+		AssignedIP:       peer.IP,
+		InternalServerIP: s.wgConfig.Address,
+		Wireguard: ResponseWireguardConfig{
+			PublicKey: s.keyPair.PublicKey,
+			Endpoint:  s.publicWgHostPort,
+		},
+		Metadata: metadata,
+	}
+	encoded, encodeErr := s.marshaler.EncodeResponse(response)
+	if encodeErr != nil {
+		return nil, NewServerError(encodeErr)
+	}
+	logrus.Infof("Pairing request from %s, assigned IP %s", request.Name, response.AssignedIP)
+	if s.activity != nil {
+		s.activity.Touch(request.Name)
+	}
+	return encoded, nil
+}
+
+// resolvePeer returns the stored peer for the request, storing a new one with a fresh IP if
+// the peer is not known yet
+func (s *Server) resolvePeer(request Request) (PeerInfo, error) {
+	existingPeer, peerErr := s.storage.GetByName(request.Name)
+	if peerErr == nil {
+		if existingPeer.PublicKey != request.Wireguard.PublicKey {
+			mismatchErr := PeerKeyMismatchError{PeerName: request.Name}
+			logrus.Errorf("Rejected pairing request: %v", mismatchErr)
+			return PeerInfo{}, mismatchErr
+		}
+		return existingPeer, nil
+	}
+	if !errors.Is(peerErr, ErrPeerDoesNotExist) {
+		return PeerInfo{}, NewServerError(peerErr)
+	}
+	ip, ipErr := s.ips.Next()
+	if ipErr != nil {
+		return PeerInfo{}, NewServerError(ipErr)
+	}
+	newPeer := PeerInfo{
+		Name:      request.Name,
+		IP:        ip,
+		PublicKey: request.Wireguard.PublicKey,
+	}
+	if storeErr := s.storage.Store(newPeer); storeErr != nil {
+		return PeerInfo{}, NewServerError(storeErr)
+	}
+	return newPeer, nil
+}
+
+// DeletePeer removes the peer from the Wireguard config, applies the config and deletes
+// the peer from storage. Returns ErrPeerDoesNotExist if the peer is not known.
+func (s *Server) DeletePeer(name string) error {
+	s.mtx.Lock()
+	defer s.mtx.Unlock()
+
+	peerInfo, err := s.storage.GetByName(name)
+	if err != nil {
+		return err
+	}
+	s.wgConfig.DeleteByPublicKey(peerInfo.PublicKey)
+	if err := s.wgReloader.Update(*s.wgConfig); err != nil {
+		return err
+	}
+	return s.storage.DeleteByName(name)
 }
 
 // NewServer creates a new PairingServer instance
@@ -124,6 +160,7 @@ func NewServer(
 	ips IPPool,
 	storage PeerStorage,
 	enrichers []MetadataEnricher,
+	activity ActivityRecorder,
 ) *Server {
 	return &Server{
 		serverName:       serverName,
@@ -136,6 +173,7 @@ func NewServer(
 		ips:              ips,
 		storage:          storage,
 		enrichers:        enrichers,
+		activity:         activity,
 	}
 }
 
