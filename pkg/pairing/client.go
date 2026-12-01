@@ -4,6 +4,7 @@ package pairing
 import (
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/glothriel/wormhole/pkg/wg"
 	"github.com/sirupsen/logrus"
@@ -107,7 +108,7 @@ func NewKeyCachingPairingClient(
 		wgReloader: wgReloader,
 		wgConfig:   wgConfig,
 
-		pinger: &retryingPinger{&defaultPinger{}},
+		pinger: &retryingPinger{pinger: &defaultPinger{}, attempts: 30, delay: time.Second},
 	}
 }
 
