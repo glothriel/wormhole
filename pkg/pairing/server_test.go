@@ -309,3 +309,23 @@ func TestServerDeletePeerWaitsForInFlightPairing(t *testing.T) {
 	assert.ErrorIs(t, getErr, ErrPeerDoesNotExist)
 	assert.Empty(t, f.reloader.last().Peers)
 }
+
+func TestServerRejectsKnownPeerWithDifferentPublicKey(t *testing.T) {
+	// given
+	f := newServerFixture(nil)
+	assert.NoError(t, f.storage.Store(PeerInfo{Name: testPeer, IP: "10.0.0.2", PublicKey: testPeerKey}))
+	go f.server.Start()
+	defer close(f.transport.requests)
+
+	// when
+	_, mismatchErr := f.pair(encodeRequest(t, testPeer, "other-pub"))
+	response, sameKeyErr := f.pair(encodeRequest(t, testPeer, testPeerKey))
+
+	// then
+	var typedErr PeerKeyMismatchError
+	assert.True(t, errors.As(mismatchErr, &typedErr))
+	assert.Equal(t, testPeer, typedErr.PeerName)
+	assert.Contains(t, mismatchErr.Error(), "wormhole peers delete "+testPeer)
+	assert.NoError(t, sameKeyErr)
+	assert.Equal(t, "10.0.0.2", response.AssignedIP)
+}

@@ -23,6 +23,7 @@ func Run() {
 			serverCommand,
 			clientCommand,
 			testserverCommand,
+			peersCommand,
 		},
 		Version: projectVersion,
 		Flags: []cli.Flag{

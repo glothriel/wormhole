@@ -183,6 +183,14 @@ The app name (unless overridden by `wormhole.glothriel.github.com/name=my-custom
 
 Permission to communicate is granted per application, not per peer. Having permission to communicate with an app having a given name allows the pod to communicate with all apps with that name, regardless of which peer the app is exposed from. This is especially important in the context of the server, as it may have multiple clients all exposing the same app.
 
+### Re-pairing a client that lost its storage
+
+A client with wiped storage generates a new key, and the server rejects it with `409 Conflict`. Delete the stale peer on the server (needs `server.basicAuth.username`/`password` set in the Helm values); the client then pairs on its next retry:
+
+```
+kubectl exec -n wormhole deploy/wormhole-server -c wormhole -- /bin/app peers delete <name>
+```
+
 ### Remove inactive peers
 
 The server removes peers (clients) that have been inactive for longer than a TTL. A peer is active when it syncs or pairs successfully; clients sync every few seconds, so a running client never reaches the TTL. Last-seen times are kept in memory only: after a server restart every stored peer counts as seen at the moment the server started, so a restart never removes anyone at once.
@@ -192,6 +200,20 @@ The TTL is set with the server flag `--peer-ttl` (a Go duration such as `24h` or
 Removing a peer, either by the TTL or by `DELETE /api/peers/v1/{name}`, deletes it from the server's peer storage and WireGuard config, removes all the apps it exposed and deletes its metadata.
 
 A removed client that is still running recovers by itself: its syncs fail, and after a few failed syncs in a row the client exits. When Kubernetes restarts it, it pairs with the server again using the invite token and exposes its apps again.
+
+## CLI
+
+Besides `server` and `client`, the `wormhole` binary (`/bin/app` in the image) has commands for operating a running server.
+
+### wormhole peers delete <name>
+
+Removes the peer `<name>` from a running server by calling [`DELETE /api/peers/v1/{name}`](#delete-apipeersv1name) of its HTTP API. The server disconnects the peer, removes its WireGuard configuration and its apps, so a client with this name can pair again (see [Re-pairing a client that lost its storage](#re-pairing-a-client-that-lost-its-storage)). It prints a confirmation and exits 0 on success; otherwise it prints the HTTP status and the server's error and exits non-zero.
+
+| Flag | Env variable | Default | Description |
+|:-----|:-------------|:--------|:------------|
+| `--server-api-url` | `WORMHOLE_API_URL` | `http://localhost:8082` | URL of the server's HTTP API |
+| `--basic-auth-username` | `BASIC_AUTH_USERNAME` | | Basic auth username of the server's API (`server.basicAuth.username` Helm value) |
+| `--basic-auth-password` | `BASIC_AUTH_PASSWORD` | | Basic auth password of the server's API (`server.basicAuth.password` Helm value) |
 
 ## HTTP API
 
@@ -267,7 +289,7 @@ No body or query parameters are required.
 
 ### DELETE /api/peers/v1/{name}
 
-This endpoint is only available on the server. It allows removing a peer from the server. The peer will be disconnected, all the apps exposed by the peer will be removed and its metadata will be deleted. This is the same removal the server does for inactive peers, see [Remove inactive peers](#remove-inactive-peers). **This endpoint requires basicAuth to be configured**, see helm values.
+This endpoint is only available on the server. It allows removing a peer from the server. The peer will be disconnected, all the apps exposed by the peer will be removed and its metadata will be deleted. This is the same removal the server does for inactive peers, see [Remove inactive peers](#remove-inactive-peers). **This endpoint requires basicAuth to be configured**, see helm values. The [`wormhole peers delete`](#wormhole-peers-delete-name) command calls it.
 
 #### Request
 

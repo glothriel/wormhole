@@ -107,14 +107,9 @@ func (s *Server) resolvePeer(request Request) (PeerInfo, error) {
 	existingPeer, peerErr := s.storage.GetByName(request.Name)
 	if peerErr == nil {
 		if existingPeer.PublicKey != request.Wireguard.PublicKey {
-			logrus.Errorf(
-				"attempted peering from peer `%s`: error, public key mismatch. "+
-					"There's existing peer `%s` with a different public key.",
-				request.Name, existingPeer.Name,
-			)
-			return PeerInfo{}, NewServerError(
-				errors.New("please see the server log for error details"),
-			)
+			mismatchErr := PeerKeyMismatchError{PeerName: request.Name}
+			logrus.Errorf("Rejected pairing request: %v", mismatchErr)
+			return PeerInfo{}, mismatchErr
 		}
 		return existingPeer, nil
 	}
