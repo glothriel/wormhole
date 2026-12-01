@@ -1,0 +1,12 @@
+description: >-
+  Wormhole exposes Kubernetes services between clusters over WireGuard
+  tunnels: a Go controller (peering over HTTP with a PSK, app syncing over
+  the tunnel), a bundled nginx stream proxy and a Helm chart.
+base: master
+merge: squash
+setup: ["go mod download"]
+validate:
+  - go build ./...
+  - go test ./...
+  - golangci-lint run --new-from-merge-base=origin/master ./...
+rules: .orch/rules.md

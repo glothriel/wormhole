@@ -31,6 +31,20 @@ jobs:
       - name: Install packages required for tests
         run: uv sync --project tests --no-install-project
 
+      # ubuntu-latest (Ubuntu 26.04) ships path-attached AppArmor profiles for
+      # /usr/bin/wg-quick and /usr/bin/wg. k3d nodes are privileged, so pods run
+      # unconfined and the host profiles attach to the wireguard sidecar's
+      # (Alpine) wg-quick, which then can't exec busybox readlink and never
+      # brings wg0 up. Unload them so the tests run as on a regular cluster.
+      - name: Unload host AppArmor profiles for wg-quick/wg
+        run: |
+          for p in wg-quick wg; do
+            if [ -f "/etc/apparmor.d/$p" ]; then
+              sudo apparmor_parser -R "/etc/apparmor.d/$p" || true
+            fi
+          done
+          sudo aa-status 2>/dev/null | grep -E '^\s+wg' || echo "no wg profiles loaded"
+
       - name: Run integration tests
         run: uv run --project tests pytest -v --tb=short tests/
 
