@@ -1,9 +1,34 @@
-FROM nginx:alpine
+# The build stage takes the nginx binary of the official alpine image (stream and http modules built in) and
+# assembles a minimal root filesystem in /rootfs: the binary, the shared libraries it links, its default
+# configuration and the users, directories and log paths it expects. The compiled-in pid path is /run/nginx.pid
+# (/var/run links to /run); both log paths are links to /dev/stdout. The final image contains nothing else:
+# no shell, busybox or package manager.
+FROM nginx:alpine AS build
 
-RUN deluser nginx
-RUN addgroup -g 1000 nginx && \
-  adduser -u 1000 -G nginx -h /home/nginx -D nginx
+RUN set -eu; \
+  mkdir -p /rootfs/usr/sbin; \
+  cp /usr/sbin/nginx /rootfs/usr/sbin/nginx; \
+  for lib in $(ldd /usr/sbin/nginx | awk '$2 == "=>" { print $3; next } $1 ~ /^\// { print $1 }' | sort -u); do \
+    mkdir -p "/rootfs$(dirname "$lib")"; \
+    cp -L "$lib" "/rootfs$lib"; \
+  done; \
+  mkdir -p /rootfs/etc/nginx/conf.d; \
+  cp /etc/nginx/nginx.conf /etc/nginx/mime.types /rootfs/etc/nginx/; \
+  printf 'root:x:0:0:root:/root:/sbin/nologin\nnginx:x:1000:1000:nginx:/home/nginx:/sbin/nologin\n' \
+    > /rootfs/etc/passwd; \
+  printf 'root:x:0:\nnginx:x:1000:\n' > /rootfs/etc/group; \
+  mkdir -p /rootfs/var/cache/nginx /rootfs/run /rootfs/home/nginx/log/nginx /rootfs/var/log/nginx /rootfs/tmp; \
+  ln -s /run /rootfs/var/run; \
+  ln -s /dev/stdout /rootfs/var/log/nginx/error.log; \
+  ln -s /dev/stdout /rootfs/var/log/nginx/access.log; \
+  chown -R 1000:1000 /rootfs/var/cache/nginx /rootfs/run /rootfs/home/nginx; \
+  chmod 1777 /rootfs/tmp
 
-RUN mkdir -p /home/nginx/log/nginx
-RUN chown -R nginx:nginx /home/nginx
-USER nginx
+FROM scratch
+
+COPY --from=build /rootfs/ /
+
+USER 1000:1000
+STOPSIGNAL SIGQUIT
+ENTRYPOINT ["/usr/sbin/nginx"]
+CMD ["-g", "daemon off;"]
