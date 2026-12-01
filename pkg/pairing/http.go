@@ -2,9 +2,11 @@ package pairing
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/gorilla/mux"
 	"github.com/sirupsen/logrus"
@@ -22,6 +24,20 @@ func (t *httpServerPairingTransport) Requests() <-chan IncomingPairingRequest {
 // NewHTTPServerPairingTransport creates a new PairingServerTransport instance
 func NewHTTPServerPairingTransport(server *http.Server) ServerTransport {
 	incoming := make(chan IncomingPairingRequest)
+	server.Handler = newPairingHandler(incoming)
+	go func() {
+		logrus.Infof("Starting HTTP pairing transport server on %s", server.Addr)
+		if err := server.ListenAndServe(); err != nil {
+			logrus.Fatalf("Failed to start HTTP pairing transport server: %v", err)
+		}
+	}()
+	return &httpServerPairingTransport{
+		requests: incoming,
+		server:   server,
+	}
+}
+
+func newPairingHandler(incoming chan IncomingPairingRequest) http.Handler {
 	router := mux.NewRouter()
 	router.HandleFunc("/pairing", func(w http.ResponseWriter, r *http.Request) { // nolint: dupl
 		var req IncomingPairingRequest
@@ -43,23 +59,21 @@ func NewHTTPServerPairingTransport(server *http.Server) ServerTransport {
 				http.Error(w, "internal server error", http.StatusInternalServerError)
 			}
 		case err := <-req.Err:
-			logrus.Errorf(
-				"Failed to process request: %v", err,
-			)
-			http.Error(w, "internal server error", http.StatusInternalServerError)
+			writePairingError(w, err)
 		}
 	})
-	server.Handler = router
-	go func() {
-		logrus.Infof("Starting HTTP pairing transport server on %s", server.Addr)
-		if err := server.ListenAndServe(); err != nil {
-			logrus.Fatalf("Failed to start HTTP pairing transport server: %v", err)
-		}
-	}()
-	return &httpServerPairingTransport{
-		requests: incoming,
-		server:   server,
+	return router
+}
+
+func writePairingError(w http.ResponseWriter, err error) {
+	var mismatchErr PeerKeyMismatchError
+	if errors.As(err, &mismatchErr) {
+		// The server already logged the mismatch with the fix, the body tells the client the same
+		http.Error(w, mismatchErr.Error(), http.StatusConflict)
+		return
 	}
+	logrus.Errorf("Failed to process request: %v", err)
+	http.Error(w, "internal server error", http.StatusInternalServerError)
 }
 
 type httpClientPairingTransport struct {
@@ -75,10 +89,16 @@ func (t *httpClientPairingTransport) Send(req []byte) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		respBody := make([]byte, resp.ContentLength)
-		_, readErr := resp.Body.Read(respBody)
-		if readErr != nil && readErr != io.EOF {
+		respBody, readErr := io.ReadAll(resp.Body)
+		if readErr != nil {
 			logrus.Errorf("Failed to read response body: %v", readErr)
+		}
+		if resp.StatusCode == http.StatusConflict {
+			return nil, fmt.Errorf(
+				"pairing rejected: the server already has a peer with this name and a different public key "+
+					"(fix: run `wormhole peers delete <name>` on the server): %s",
+				strings.TrimSpace(string(respBody)),
+			)
 		}
 		return nil, fmt.Errorf(
 			"server returned status code %d when called %s: %s",
