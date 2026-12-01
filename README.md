@@ -183,6 +183,39 @@ The app name (unless overridden by `wormhole.glothriel.github.com/name=my-custom
 
 Permission to communicate is granted per application, not per peer. Having permission to communicate with an app having a given name allows the pod to communicate with all apps with that name, regardless of which peer the app is exposed from. This is especially important in the context of the server, as it may have multiple clients all exposing the same app.
 
+### Re-pairing a client that lost its storage
+
+The server remembers every peer by its name and WireGuard public key. A client whose storage was wiped (for example a deleted PVC) generates a new key pair, and the server rejects its pairing with `409 Conflict`, because it already has a peer with this name and a different public key. The client keeps retrying and logs the cause. To let it pair again, remove the stale peer from the server:
+
+1. Set `server.basicAuth.username` and `server.basicAuth.password` in the server's Helm values, if not set yet. The chart defaults are empty, and without them the `DELETE /api/peers/v1/{name}` endpoint refuses to work (500, `Basic authentication is required but not enabled`):
+
+   ```
+   helm upgrade -n wormhole wh oci://ghcr.io/glothriel/wormhole/wormhole --version $LATEST_VERSION --reuse-values \
+     --set server.basicAuth.username=admin --set server.basicAuth.password=<a strong password>
+   ```
+
+2. Delete the peer from inside the server pod. The `wormhole` container gets the basic auth credentials from the chart's Secret and the API listens on `localhost:8082`, so no other flags are needed:
+
+   ```
+   kubectl exec -n wormhole deploy/wormhole-server -c wormhole -- /bin/app peers delete <name>
+   ```
+
+3. The client pairs by itself on its next retry (`--hello-retry-interval`); no client restart is needed.
+
+## CLI
+
+Besides `server` and `client`, the `wormhole` binary (`/bin/app` in the image) has commands for operating a running server.
+
+### wormhole peers delete <name>
+
+Removes the peer `<name>` from a running server by calling [`DELETE /api/peers/v1/{name}`](#delete-apipeersv1name) of its HTTP API. The server disconnects the peer, removes its WireGuard configuration and its apps, so a client with this name can pair again (see [Re-pairing a client that lost its storage](#re-pairing-a-client-that-lost-its-storage)). It prints a confirmation and exits 0 on success; otherwise it prints the HTTP status and the server's error and exits non-zero.
+
+| Flag | Env variable | Default | Description |
+|:-----|:-------------|:--------|:------------|
+| `--server-api-url` | `WORMHOLE_API_URL` | `http://localhost:8082` | URL of the server's HTTP API |
+| `--basic-auth-username` | `BASIC_AUTH_USERNAME` | | Basic auth username of the server's API (`server.basicAuth.username` Helm value) |
+| `--basic-auth-password` | `BASIC_AUTH_PASSWORD` | | Basic auth password of the server's API (`server.basicAuth.password` Helm value) |
+
 ## HTTP API
 
 Wormhole exposes API, that allows querying apps exposed by remote apps. The GET requests do not require authentication. The non-get peer endpoints require basicAuth (`server|client.basicAuth.username|password` helm variables) to be configured, otherwise it will refuse to work. The API by default listens on port 8082.
@@ -257,7 +290,7 @@ No body or query parameters are required.
 
 ### DELETE /api/peers/v1/{name}
 
-This endpoint is only available on the server. It allows removing a peer from the server. The peer will be disconnected and all the apps exposed by the peer will be removed. **This endpoint requires basicAuth to be configured**, see helm values.
+This endpoint is only available on the server. It allows removing a peer from the server. The peer will be disconnected and all the apps exposed by the peer will be removed. **This endpoint requires basicAuth to be configured**, see helm values. The [`wormhole peers delete`](#wormhole-peers-delete-name) command calls it.
 
 #### Request
 
