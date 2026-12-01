@@ -73,11 +73,6 @@ spec:
             name: nginx-conf
             subPath: nginx.conf
             readOnly: true
-          - mountPath: "/docker-entrypoint.d/50-reload-if-confd-changes.conf"
-            name: nginx-conf
-            
-            subPath: 50-reload-if-confd-changes.conf
-            readOnly: true
           - mountPath: "/etc/nginx/conf.d"
             name: {{ template "name-client" . }}-nginx-confd
 
