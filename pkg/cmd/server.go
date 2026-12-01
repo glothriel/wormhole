@@ -192,6 +192,7 @@ var serverCommand *cli.Command = &cli.Command{
 			)),
 			peerStorage,
 			[]pairing.MetadataEnricher{syncTransport},
+			nil,
 		)
 		go ss.Start()
 		go func() {
