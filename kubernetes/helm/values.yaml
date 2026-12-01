@@ -51,6 +51,10 @@ server:
   debug: false
   name: server
 
+  # Peers (clients) without a successful sync or pairing for longer than this
+  # duration (Go duration, e.g. 24h, 90m) are removed. "0" disables the removal.
+  peerTTL: 24h
+
   # Basic auth protects state-changing endpoints. 
   # If no credentials are provided, the endpoints are disabled
   basicAuth:
