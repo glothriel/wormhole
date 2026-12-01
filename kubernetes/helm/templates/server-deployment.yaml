@@ -53,6 +53,8 @@ spec:
         configMap:
           name: {{ template "name-server" . }}-nginx
       - name: {{ template "name-server" . }}-tmp
+      - name: {{ template "name-server" . }}-nginx-confd
+        emptyDir: {}
       {{- if .Values.devMode.enabled }}
       - name: {{ template "name-server" . }}-build-cache
         persistentVolumeClaim:
@@ -74,8 +76,7 @@ spec:
             subPath: nginx.conf
             readOnly: true
           - mountPath: "/etc/nginx/conf.d"
-            name: {{ template "name-server" . }}-persistent
-            subPath: nginx
+            name: {{ template "name-server" . }}-nginx-confd
           ports:
           - containerPort: 9000
         - name: wireguard
@@ -134,6 +135,8 @@ spec:
             name: {{ template "name-server" . }}-tmp
           - mountPath: "/storage"
             name: {{ template "name-server" . }}-persistent
+          - mountPath: "/nginx-confd"
+            name: {{ template "name-server" . }}-nginx-confd
           args:
             - --metrics
           {{- if .Values.server.debug }}
@@ -156,6 +159,7 @@ spec:
             - '--peer-storage-db=/storage/peers.db'
             - '--peer-metadata-storage-db=/storage/peers-metadata.db'
             - '--key-storage-db=/storage/keys.db'
+            - '--nginx-confd-path=/nginx-confd'
 
 
 
