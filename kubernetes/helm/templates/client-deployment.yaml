@@ -59,6 +59,8 @@ spec:
           claimName: {{ template "name-server" . }}-build-cache
       {{- end }}
       - name: {{ template "name-client" . }}-tmp
+      - name: {{ template "name-client" . }}-nginx-confd
+        emptyDir: {}
       - name: {{ template "name-client" . }}-persistent
         persistentVolumeClaim:
           claimName: {{ template "name-client" . }}
@@ -77,8 +79,7 @@ spec:
             subPath: 50-reload-if-confd-changes.conf
             readOnly: true
           - mountPath: "/etc/nginx/conf.d"
-            name: {{ template "name-client" . }}-persistent
-            subPath: nginx
+            name: {{ template "name-client" . }}-nginx-confd
 
           ports:
           - containerPort: 9000
@@ -133,6 +134,8 @@ spec:
             name: {{ template "name-client" . }}-tmp
           - mountPath: "/storage"
             name: {{ template "name-client" . }}-persistent
+          - mountPath: "/nginx-confd"
+            name: {{ template "name-client" . }}-nginx-confd
           args:
             - --metrics
           {{- if .Values.client.debug }}
@@ -153,6 +156,7 @@ spec:
             - {{ .Values.client.serverDsn | required "Please set client.serverDsn" }}
             - '--key-storage-db=/storage/keys.db'
             - '--pairing-client-cache-db=/storage/keycache.db'
+            - '--nginx-confd-path=/nginx-confd'
 
   
 {{ end }}
