@@ -31,13 +31,28 @@ func (p *defaultPinger) Ping(address string) error {
 	return nil
 }
 
+// retryingPinger retries the inner pinger up to attempts times with a fixed delay between attempts.
 type retryingPinger struct {
-	pinger pinger
+	pinger   pinger
+	attempts uint
+	delay    time.Duration
 }
 
-// uses avast/retry-go to retry pings
+// Ping returns nil on the first successful attempt of the inner pinger, or an error wrapping
+// its last error after all attempts failed. Zero attempts are treated as a single attempt
+// (retry-go would otherwise retry forever).
 func (p *retryingPinger) Ping(address string) error {
-	return retry.Do(func() error {
+	attempts := max(p.attempts, 1)
+	err := retry.Do(func() error {
 		return p.pinger.Ping(address)
-	}, retry.Attempts(5), retry.Delay(time.Second))
+	},
+		retry.Attempts(attempts),
+		retry.Delay(p.delay),
+		retry.DelayType(retry.FixedDelay),
+		retry.LastErrorOnly(true),
+	)
+	if err != nil {
+		return fmt.Errorf("server %s not reachable over the tunnel after %d attempts: %w", address, attempts, err)
+	}
+	return nil
 }
