@@ -10,6 +10,7 @@ Wormhole uses a combination of three components in order to work:
 
 * Wormhole controller - a Kubernetes controller that watches for services with a specific annotation and creates tunnels for them
 * Bundled Nginx - a simple Nginx server that is dynamically configured to proxy requests to the tunnels and vice versa
+  * The `wormhole-nginx` image contains only nginx and its libraries - no shell, busybox or other tools - and nginx logs its errors to stdout, so they show up in `kubectl logs <pod> -c nginx`. To troubleshoot the container, attach an ephemeral debug container that shares its process namespace, for example `kubectl debug -it <pod> --image=busybox --target=nginx`.
 * Wireguard - a VPN server that is used to create secure tunnels between the clusters, it's also dynamically configured by the controller
 
 This repository contains source code for all of the components.

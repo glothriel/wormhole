@@ -9,7 +9,7 @@ data:
   nginx.conf: |
     worker_processes  auto;
 
-    error_log  /home/nginx/log/nginx/error.log notice;
+    error_log  /dev/stdout notice;
     pid        /home/nginx/nginx.pid;
 
     events {
