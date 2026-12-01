@@ -80,6 +80,25 @@ func (s *AppStateChangeGenerator) UpdateForPeer(peer string, theApps []apps.App)
 	s.peerApps[peer] = theApps
 }
 
+// RemovePeer withdraws all the apps last synced by the given peer and forgets them.
+// It does nothing for a peer that never synced.
+func (s *AppStateChangeGenerator) RemovePeer(peer string) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	oldApps, ok := s.peerApps[peer]
+	if !ok {
+		return
+	}
+	delete(s.peerApps, peer)
+	for _, app := range oldApps {
+		logrus.Infof("App %s.%s removed together with its peer", app.Peer, app.Name)
+		s.changes <- svcdetector.AppStateChange{
+			App:   app,
+			State: svcdetector.AppStateChangeWithdrawn,
+		}
+	}
+}
+
 // Changes returns the channel where changes are sent
 func (s *AppStateChangeGenerator) Changes() chan svcdetector.AppStateChange {
 	return s.changes

@@ -160,6 +160,7 @@ var serverCommand *cli.Command = &cli.Command{
 			syncTransport,
 			peerStorage,
 			metadataStorage,
+			nil,
 		)
 		watcher := wg.NewWatcher(c.String(wireguardConfigFilePathFlag.Name))
 		updateErr := watcher.Update(*wgConfig)
