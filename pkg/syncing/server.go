@@ -1,6 +1,9 @@
 package syncing
 
 import (
+	"fmt"
+	"sync"
+
 	"github.com/glothriel/wormhole/pkg/pairing"
 )
 
@@ -23,6 +26,11 @@ type ServerTransport interface {
 	Metadata() map[string]string
 }
 
+// ActivityRecorder records that a peer was seen
+type ActivityRecorder interface {
+	Touch(name string)
+}
+
 // Server orchestrates all the operations that are performed server-side
 // when executing app list synchronizations
 type Server struct {
@@ -35,52 +43,75 @@ type Server struct {
 	transport ServerTransport
 	peers     pairing.PeerStorage
 	metadata  MetadataStorage
+	activity  ActivityRecorder
+
+	mtx sync.Mutex
 }
 
 // Start starts the syncing server
 func (s *Server) Start() {
 	for incomingSync := range s.transport.Syncs() {
-		msg, decodeErr := s.encoder.Decode(incomingSync.Request)
-		if decodeErr != nil {
-			incomingSync.Err <- decodeErr
+		response, err := s.handle(incomingSync.Request)
+		if err != nil {
+			incomingSync.Err <- err
 			continue
 		}
-
-		peer, peerErr := s.peers.GetByName(msg.Peer)
-		if peerErr != nil {
-			incomingSync.Err <- peerErr
-			continue
-		}
-		metadataSetErr := s.metadata.Set(peer.Name, msg.Metadata)
-		if metadataSetErr != nil {
-			incomingSync.Err <- metadataSetErr
-			continue
-		}
-		s.stateGenerator.UpdateForPeer(
-			peer.Name,
-			msg.Apps,
-		)
-		apps, listErr := s.apps.List()
-		if listErr != nil {
-			incomingSync.Err <- listErr
-			continue
-		}
-
-		encoded, encodeErr := s.encoder.Encode(
-			Message{
-				Peer: s.myName,
-				Apps: apps,
-			},
-		)
-		if encodeErr != nil {
-			incomingSync.Err <- encodeErr
-			continue
-		}
-		incomingSync.Response <- encoded
+		incomingSync.Response <- response
 	}
 }
 
-// NewServer creates a new SyncingServer instance
+func (s *Server) handle(request []byte) ([]byte, error) {
+	s.mtx.Lock()
+	defer s.mtx.Unlock()
+	msg, decodeErr := s.encoder.Decode(request)
+	if decodeErr != nil {
+		return nil, decodeErr
+	}
+
+	peer, peerErr := s.peers.GetByName(msg.Peer)
+	if peerErr != nil {
+		return nil, peerErr
+	}
+	if metadataSetErr := s.metadata.Set(peer.Name, msg.Metadata); metadataSetErr != nil {
+		return nil, metadataSetErr
+	}
+	s.stateGenerator.UpdateForPeer(
+		peer.Name,
+		msg.Apps,
+	)
+	apps, listErr := s.apps.List()
+	if listErr != nil {
+		return nil, listErr
+	}
+
+	encoded, encodeErr := s.encoder.Encode(
+		Message{
+			Peer: s.myName,
+			Apps: apps,
+		},
+	)
+	if encodeErr != nil {
+		return nil, encodeErr
+	}
+	if s.activity != nil {
+		s.activity.Touch(peer.Name)
+	}
+	return encoded, nil
+}
+
+// ForgetPeer withdraws all the apps exposed by the peer and deletes its metadata. It never
+// runs at the same time as the handling of a sync request.
+func (s *Server) ForgetPeer(name string) error {
+	s.mtx.Lock()
+	defer s.mtx.Unlock()
+	s.stateGenerator.RemovePeer(name)
+	if err := s.metadata.Delete(name); err != nil {
+		return fmt.Errorf("failed to delete metadata of peer %s: %w", name, err)
+	}
+	return nil
+}
+
+// NewServer creates a new SyncingServer instance. activity may be nil.
 func NewServer(
 	myName string,
 	stateGenerator *AppStateChangeGenerator,
@@ -89,6 +120,7 @@ func NewServer(
 	transport ServerTransport,
 	peers pairing.PeerStorage,
 	metadata MetadataStorage,
+	activity ActivityRecorder,
 ) *Server {
 	return &Server{
 		myName:         myName,
@@ -98,5 +130,6 @@ func NewServer(
 		transport:      transport,
 		peers:          peers,
 		metadata:       metadata,
+		activity:       activity,
 	}
 }
