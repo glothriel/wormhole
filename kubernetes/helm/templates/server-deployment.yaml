@@ -158,6 +158,7 @@ spec:
             - '--wg-subnet-mask={{ $.Values.server.wg.subnetMask }}'
             - '--peer-storage-db=/storage/peers.db'
             - '--peer-metadata-storage-db=/storage/peers-metadata.db'
+            - '--peer-ttl={{ $.Values.server.peerTTL }}'
             - '--key-storage-db=/storage/keys.db'
             - '--nginx-confd-path=/nginx-confd'
 

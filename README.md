@@ -183,6 +183,16 @@ The app name (unless overridden by `wormhole.glothriel.github.com/name=my-custom
 
 Permission to communicate is granted per application, not per peer. Having permission to communicate with an app having a given name allows the pod to communicate with all apps with that name, regardless of which peer the app is exposed from. This is especially important in the context of the server, as it may have multiple clients all exposing the same app.
 
+### Remove inactive peers
+
+The server removes peers (clients) that have been inactive for longer than a TTL. A peer is active when it syncs or pairs successfully; clients sync every few seconds, so a running client never reaches the TTL. Last-seen times are kept in memory only: after a server restart every stored peer counts as seen at the moment the server started, so a restart never removes anyone at once.
+
+The TTL is set with the server flag `--peer-ttl` (a Go duration such as `24h` or `90m`, default `24h`) or the helm chart value `server.peerTTL` (default `24h`). `0` disables the removal, and a negative value makes the server exit at startup with an error. The server checks for inactive peers every minute, or every tenth of the TTL if that is shorter, and logs each removal at info level.
+
+Removing a peer, either by the TTL or by `DELETE /api/peers/v1/{name}`, deletes it from the server's peer storage and WireGuard config, removes all the apps it exposed and deletes its metadata.
+
+A removed client that is still running recovers by itself: its syncs fail, and after a few failed syncs in a row the client exits. When Kubernetes restarts it, it pairs with the server again using the invite token and exposes its apps again.
+
 ## HTTP API
 
 Wormhole exposes API, that allows querying apps exposed by remote apps. The GET requests do not require authentication. The non-get peer endpoints require basicAuth (`server|client.basicAuth.username|password` helm variables) to be configured, otherwise it will refuse to work. The API by default listens on port 8082.
@@ -257,7 +267,7 @@ No body or query parameters are required.
 
 ### DELETE /api/peers/v1/{name}
 
-This endpoint is only available on the server. It allows removing a peer from the server. The peer will be disconnected and all the apps exposed by the peer will be removed. **This endpoint requires basicAuth to be configured**, see helm values.
+This endpoint is only available on the server. It allows removing a peer from the server. The peer will be disconnected, all the apps exposed by the peer will be removed and its metadata will be deleted. This is the same removal the server does for inactive peers, see [Remove inactive peers](#remove-inactive-peers). **This endpoint requires basicAuth to be configured**, see helm values.
 
 #### Request
 
