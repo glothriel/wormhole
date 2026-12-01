@@ -6,33 +6,59 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/glothriel/wormhole/pkg/pairing"
 	"github.com/glothriel/wormhole/pkg/syncing"
-	"github.com/glothriel/wormhole/pkg/wg"
 )
 
 // PeerController is a controller for managing peers
 type PeerController struct {
 	peers    pairing.PeerStorage
-	wgConfig *wg.Config
-	watcher  *wg.Watcher
-
 	metadata syncing.MetadataStorage
+	remover  pairing.PeerRemover
 }
 
-func (p *PeerController) deletePeer(name string) error {
-	peerInfo, err := p.peers.GetByName(name)
-	if err != nil {
+type pairingPeerDeleter interface {
+	DeletePeer(name string) error
+}
+
+type syncingPeerForgetter interface {
+	ForgetPeer(name string) error
+}
+
+type activityForgetter interface {
+	Forget(name string)
+}
+
+type peerRemover struct {
+	pairing  pairingPeerDeleter
+	syncing  syncingPeerForgetter
+	activity activityForgetter
+}
+
+// RemovePeer deletes the peer from the pairing server (storage and WireGuard config), then
+// withdraws its apps and metadata from the syncing server and finally forgets its activity.
+// If the pairing server fails to delete the peer, nothing else is done.
+func (r *peerRemover) RemovePeer(name string) error {
+	if err := r.pairing.DeletePeer(name); err != nil {
 		return err
 	}
-	p.wgConfig.DeleteByPublicKey(peerInfo.PublicKey)
-	err = p.watcher.Update(*p.wgConfig)
-	if err != nil {
-		return err
-	}
-	err = p.peers.DeleteByName(name)
-	if err != nil {
-		return err
+	forgetErr := r.syncing.ForgetPeer(name)
+	r.activity.Forget(name)
+	if forgetErr != nil {
+		return fmt.Errorf("failed to remove apps and metadata: %w", forgetErr)
 	}
 	return nil
+}
+
+// NewPeerRemover creates a PeerRemover shared by the API and the peer expiry
+func NewPeerRemover(
+	pairingServer pairingPeerDeleter,
+	syncingServer syncingPeerForgetter,
+	activity activityForgetter,
+) pairing.PeerRemover {
+	return &peerRemover{
+		pairing:  pairingServer,
+		syncing:  syncingServer,
+		activity: activity,
+	}
 }
 
 // PeersV2ListItem is a struct for the v2 peers list
@@ -89,7 +115,7 @@ func (p *PeerController) registerRoutes(r *gin.Engine, s ServerSettings) {
 
 	protected.DELETE("v1/:name", func(c *gin.Context) {
 		name := c.Param("name")
-		err := p.deletePeer(name)
+		err := p.remover.RemovePeer(name)
 		if err != nil {
 			c.JSON(500, gin.H{
 				"error": fmt.Sprintf("failed to delete peer %s: %v", name, err),
@@ -106,15 +132,12 @@ type PeerControllerSettings func(*PeerController)
 // NewPeersController allows querying and manipulation of the connected peers
 func NewPeersController(
 	peers pairing.PeerStorage,
-	wgConfig *wg.Config,
-	watcher *wg.Watcher,
 	metadata syncing.MetadataStorage,
+	remover pairing.PeerRemover,
 ) Controller {
-	theController := &PeerController{
+	return &PeerController{
 		peers:    peers,
-		wgConfig: wgConfig,
-		watcher:  watcher,
 		metadata: metadata,
+		remover:  remover,
 	}
-	return theController
 }
